@@ -79,6 +79,21 @@ Options: `--by-plate` gives one tray per plate, named after the plate.
 `--frame-layers 2` set the frame/sprue height in layers. Other sizes (gaps,
 frame width, tab neck) are in the `P` dict at the top of `sprue_tray.py`.
 
+### Helper: one plate per student
+
+If a project's plates have got shuffled, this puts each student's objects on
+their own plate, named after them. The group is centred on the plate, with
+parts spaced 7 mm apart so sprues fit between them. It writes
+`Period 1 by student.3mf` and doesn't change the original. Unlike the sprue
+tool, it **does** move objects (it never rotates them). If one student's parts
+don't fit on a plate, they continue on "Name (2)".
+
+```sh
+.venv/bin/python tools/split_by_student.py "Period 1.3mf"
+```
+
+Then check it in Bambu Studio, save, and add sprues as usual.
+
 ### Older mode: pack parts into new trays
 
 This re-arranges the parts into a packed tray per student. The result is

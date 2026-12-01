@@ -672,10 +672,12 @@ def connect_piece(piece, network, obstacles):
     return []
 
 
-def build_frame_in_place(label, pieces, bounds_xy, low=()):
+def build_frame_in_place(label, pieces, bounds_xy, low=(), part_of=None):
     """Frame + name plate + sprues around parts that stay where they are.
 
     pieces: first-layer outlines of the parts (world XY)
+    part_of: for each piece, which physical part it belongs to (a part can
+             touch the bed in several spots; one connected spot is enough)
     bounds_xy: (minx, miny, maxx, maxy) of everything, incl. overhangs
     low: outlines of the parts a little above the bed; sprues keep clear of
          other parts' low overhangs so they can't fuse to them
@@ -706,21 +708,52 @@ def build_frame_in_place(label, pieces, bounds_xy, low=()):
 
     # sprues: parts nearest the frame first, so inner parts can join their runners
     inner = box(x0, y0, x1, y1).exterior
-    order = sorted(pieces, key=lambda p: p.distance(inner))
-    network, sprues, lonely = frame, [], []
+    part_of = list(part_of) if part_of is not None else list(range(len(pieces)))
+    idx = sorted(range(len(pieces)), key=lambda k: pieces[k].distance(inner))
+    order = [pieces[k] for k in idx]
+    network, sprues, lonely, connected = frame, [], [], set()
     for i, piece in enumerate(order):
         others = unary_union([p.buffer(0.8) for j, p in enumerate(order) if j != i] +
                              [l.buffer(0.5) for l in low if not l.intersects(piece)])
         found = connect_piece(piece, network, others)
         if not found:
-            lonely.append(piece)
+            lonely.append((part_of[idx[i]], piece))
             continue
+        connected.add(part_of[idx[i]])
         for poly, bar, _ in found:
             sprues.append(poly)
             if bar is not None:
                 network = network.union(bar)
     tray = unary_union([frame] + sprues)
+    lonely = [p for part, p in lonely if part not in connected]
     return tray, name, sprues, lonely
+
+
+def physical_parts(meshes):
+    """Split meshes into physical parts: shells whose 3D bounding boxes touch
+    count as one part. Returns a list of lists of shells."""
+    shells = []
+    for m in meshes:
+        shells += [s for s in m.split(only_watertight=False) if len(s.faces)] or [m]
+    n = len(shells)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    b = np.array([s.bounds for s in shells])
+    for i in range(n):
+        touch = np.all(b[i, 0] <= b[:, 1] + 0.01, axis=1) & np.all(b[:, 0] <= b[i, 1] + 0.01, axis=1)
+        for j in np.nonzero(touch)[0]:
+            if j > i:
+                parent[find(i)] = find(j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(shells[i])
+    return list(groups.values())
 
 
 def sprue_project(path, out_path, by_plate=False, preview_dir=None):
@@ -748,9 +781,14 @@ def sprue_project(path, out_path, by_plate=False, preview_dir=None):
         meshes = [m for o in g["objs"] for m in o["meshes"]]
         allb = np.array([m.bounds for m in meshes])
         bxy = (allb[:, 0, 0].min(), allb[:, 0, 1].min(), allb[:, 1, 0].max(), allb[:, 1, 1].max())
-        pieces = [p for p in _polys(bed_footprint(meshes)) if p.area > 1.0]
+        pieces, part_of = [], []
+        for k, part in enumerate(physical_parts(meshes)):
+            for p in _polys(bed_footprint(part)):
+                if p.area > 1.0:
+                    pieces.append(p)
+                    part_of.append(k)
         low = _polys(unary_union([bed_footprint(meshes, z) for z in (0.7, 1.3)] + pieces))
-        tray, text, sprues, lonely = build_frame_in_place(g["label"], pieces, bxy, low)
+        tray, text, sprues, lonely = build_frame_in_place(g["label"], pieces, bxy, low, part_of)
         names = ", ".join(o["name"] for o in g["objs"])
         print(f"Plate {plate} · {g['label']}: {len(g['objs'])} object(s), {len(pieces)} piece(s) "
               f"on the bed, {len(sprues)} sprue(s)   [{names}]")
