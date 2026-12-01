@@ -1,0 +1,9 @@
+trimesh>=4
+shapely>=2
+manifold3d
+mapbox_earcut
+lxml
+networkx
+rtree
+matplotlib
+numpy

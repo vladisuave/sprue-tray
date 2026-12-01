@@ -1,0 +1,11 @@
+.venv/
+.venv-build/
+build/
+dist/
+__pycache__/
+*.pyc
+.DS_Store
+Add Sprues.app/
+*_trays/
+* sprues.3mf
+* sprues previews/
