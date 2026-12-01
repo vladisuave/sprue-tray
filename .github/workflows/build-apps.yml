@@ -16,9 +16,9 @@ jobs:
         include:
           - os: windows-latest
             zip: AddSprues-Windows.zip
-          - os: macos-14          # Apple Silicon (M1 and newer)
+          - os: macos-15          # Apple Silicon (M1 and newer)
             zip: AddSprues-Mac-AppleSilicon.zip
-          - os: macos-13          # older Intel Macs
+          - os: macos-15-intel    # older Intel Macs
             zip: AddSprues-Mac-Intel.zip
     runs-on: ${{ matrix.os }}
     steps:
