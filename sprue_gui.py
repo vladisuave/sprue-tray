@@ -19,10 +19,12 @@ from tkinter import filedialog, messagebox, scrolledtext
 import sprue_tray
 
 TITLE = "Add Sprues"
-HELP = ("1. In Bambu Studio, put each student's parts together in their own area\n"
-        "    (about 10 mm between students, 20 mm in front for the name).\n"
-        "2. Save the project.\n"
-        "3. Choose it here. A new copy with sprue trays is made next to it.")
+HELP = ("1. In Bambu Studio, import the students' parts (names start with the student's\n"
+        "    name) and set up supports. Save the project.\n"
+        "2. Choose it here. The parts are arranged onto plates with name tags and sprues,\n"
+        "    saved as a new \"… sprues\" copy next to it.\n"
+        "3. Moved things in Bambu Studio? Save, and choose the \"sprues\" file here again:\n"
+        "    your moves are kept and only the sprues are rebuilt.")
 
 
 class _QueueWriter(io.TextIOBase):
@@ -83,20 +85,17 @@ class App:
         if path.suffix.lower() != ".3mf":
             messagebox.showerror(TITLE, "Please choose a Bambu Studio project saved as .3mf.")
             return
-        if path.stem.endswith(" sprues"):
-            messagebox.showerror(TITLE, "This file already has sprues.\n\nChoose the original "
-                                        "project you saved from Bambu Studio, not the \"sprues\" copy.")
-            return
-        self.out = path.with_name(f"{path.stem} sprues.3mf")
+        self.out = None
         self.clear()
         self.set_busy(True, f"Working on {path.name}…")
-        threading.Thread(target=self.work, args=(path, self.out), daemon=True).start()
+        threading.Thread(target=self.work, args=(path,), daemon=True).start()
 
-    def work(self, path, out):
+    def work(self, path):
         try:
             with redirect_stdout(_QueueWriter(self.q)):
-                problems = sprue_tray.sprue_project(path, out)
-            self.q.put(("done", problems))
+                r = sprue_tray.process(path)
+            self.out = r["out"]
+            self.q.put(("done", r["problems"]))
         except SystemExit as e:          # friendly messages from sprue_tray
             self.q.put(("error", str(e.code or e)))
         except Exception:

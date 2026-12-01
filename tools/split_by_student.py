@@ -4,57 +4,55 @@
     python3 tools/split_by_student.py "Period 1.3mf"
       -> "Period 1 by student.3mf"   (the original isn't changed)
 
-Students are found from the start of each object name, the same way as
-sprue_tray.py. Each student gets a plate named after them, with their parts
-packed in rows and room left for the sprue frame, the name plate along the
-front, and the printer's no-print corner. Parts are only moved, never rotated.
-If one student's parts don't fit on one plate, they continue on another plate
-("Name (2)"). Then open the result in Bambu Studio, adjust if you like, save,
-and run sprue_tray.py on it.
+Students are found from the start of each object name, as in sprue_tray.py.
+Each student gets a plate named after them, with their parts packed in rows
+(7 mm apart, so sprues fit between them) and centred on the plate, clear of
+the no-print corner. Parts are only moved, never rotated. If a student's parts
+don't fit on one plate, they continue on "Name (2)".
+
+Note: sprue_tray.py arranges plates itself; this helper is for when you want
+one student per plate and the --keep-layout mode.
 """
 import argparse
-import copy
-import math
 import sys
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import sprue_tray as st  # noqa: E402
+import sprue_tray as st                   # noqa: E402
+from bambu3mf import BambuProject         # noqa: E402
 
 SPACING = 7.0     # between parts: leaves room for a sprue to pass between them
 EDGE = 3.0        # extra clearance from the plate edge / no-print corner
 
 
-def pack(objs, x0, y0, x1, y1):
-    """Shelf-pack objects (by XY bounding box) into the rectangle. Returns
-    (placed [(obj, dx, dy)], leftover objs)."""
+def pack(objs, area, bed, margin):
+    """Shelf-pack objects (by XY bounding box) into area, then centre the group
+    on the bed. Returns (placed [(obj, dx, dy)], leftover objs)."""
+    x0, y0, x1, y1 = area
     placed, left = [], []
     x = y = row_h = 0.0
-    W, H = x1 - x0, y1 - y0
     for o in sorted(objs, key=lambda o: (-o["size"][1], -o["size"][0])):
         w, h = o["size"]
-        if w > W or h > H:
+        if w > x1 - x0 or h > y1 - y0:
             print(f"  ! {o['name']} is {w:.0f} x {h:.0f} mm - too big for the space on a plate")
             left.append(o)
             continue
-        if x > 0 and x + w > W:
+        if x > 0 and x + w > x1 - x0:
             x, y, row_h = 0.0, y + row_h + SPACING, 0.0
-        if y + h > H:
+        if y + h > y1 - y0:
             left.append(o)
             continue
         placed.append((o, x - o["lo"][0], y - o["lo"][1]))
         x += w + SPACING
         row_h = max(row_h, h)
-    # centre the group (with its frame and front name plate) on the plate,
-    # staying inside the usable area
     if placed:
         bw = max(dx + o["hi"][0] for o, dx, _ in placed)
         bh = max(dy + o["hi"][1] for o, _, dy in placed)
-        cx, cy = (BED[0] + BED[2]) / 2, (BED[1] + BED[3]) / 2
-        sx = min(max(cx - bw / 2, x0), x1 - bw)
-        sy = min(max(cy - (bh + MARGIN[1] - MARGIN[0]) / 2, y0), y1 - bh)
+        front, side = margin
+        sx = min(max((bed[0] + bed[2]) / 2 - bw / 2, x0), x1 - bw)
+        sy = min(max((bed[1] + bed[3]) / 2 - (bh + side - front) / 2, y0), y1 - bh)
         placed = [(o, dx + sx, dy + sy) for o, dx, dy in placed]
     return placed, left
 
@@ -64,46 +62,39 @@ def main():
     ap.add_argument("project", help="saved Bambu Studio project (.3mf)")
     ap.add_argument("-o", "--out", help="output file (default: '<project> by student.3mf')")
     args = ap.parse_args()
-
     src = Path(args.project)
     out = Path(args.out) if args.out else src.with_name(f"{src.stem} by student.3mf")
     if out.resolve() == src.resolve():
         sys.exit("Refusing to overwrite the input project; pick another -o name.")
 
-    proj = st.BambuProject(src)
-    objs = proj.objects()
+    proj = BambuProject(src)
+    objs = [o for o in st._load(proj) if o["meshes"]]
     if not objs:
         sys.exit("No printable objects found.")
     for o in objs:
         b = np.array([m.bounds for m in o["meshes"]])
         o["lo"], o["hi"] = b[:, 0].min(0), b[:, 1].max(0)
         o["size"] = (o["hi"] - o["lo"])[:2]
-
     students = {}
     for o in objs:
         name = st.student_of(o["name"])
         students.setdefault(name.lower(), (name, []))[1].append(o)
 
-    # usable area on a plate: room for gap + frame on the sides and back,
-    # gap + name plate in front, and the no-print corner on the left
-    bx0, by0, bx1, by1 = proj.bed_size()
+    # room for the frame on the sides and back, the name plate in front,
+    # and the no-print corner on the left
+    bed = proj.bed_size()
     side = st.P["gap"] + st.P["frame_w"] + EDGE
     front = st.P["gap"] + max(st.P["plate_d"], st.P["text_h"] + 5) + EDGE
     excl = proj.exclusion()
-    left = side
-    if not excl.is_empty:
-        left = max(side, excl.bounds[2] - bx0 + EDGE + st.P["gap"] + st.P["frame_w"])
-    area = (bx0 + left, by0 + front, bx1 - side, by1 - side)
-    global BED, MARGIN
-    BED, MARGIN = (bx0, by0, bx1, by1), (front, side)
+    left = side if excl.is_empty else max(side, excl.bounds[2] - bed[0] + EDGE + st.P["gap"] + st.P["frame_w"])
+    area = (bed[0] + left, bed[1] + front, bed[2] - side, bed[3] - side)
 
-    # assign plates (in local plate coordinates for now)
-    plates = []   # (plate name, [(obj, dx, dy)])
+    plates = []
     for key in sorted(students):
         name, os_ = students[key]
         k = 1
         while os_:
-            placed, os_ = pack(os_, *area)
+            placed, os_ = pack(os_, area, bed, (front, side))
             if not placed:
                 for o in os_:
                     print(f"  ! couldn't place {o['name']} - left where it was")
@@ -111,52 +102,16 @@ def main():
             plates.append((name if k == 1 else f"{name} ({k})", placed))
             k += 1
 
-    # rebuild the plate list; Bambu lays plates out in a grid in world space
     n = len(plates)
-    cols = math.ceil(math.sqrt(n))
-    pitch_x, pitch_y = (bx1 - bx0) * 1.2, (by1 - by0) * 1.2
-    cfg = proj.config
-    old_plates = cfg.findall("plate")
-    template = old_plates[0] if old_plates else None
-    instances = {}
-    for pl in old_plates:
-        for inst in pl.findall("model_instance"):
-            oid = next(m.get("value") for m in inst.findall("metadata") if m.get("key") == "object_id")
-            instances[oid] = inst
-        cfg.remove(pl)
-
-    items = {i.get("objectid"): i for i in proj.model.iter(f"{{{st.NS_CORE}}}item")}
-    from lxml import etree
-    anchor = cfg.find("assemble")
-    skip = {"plater_id", "plater_name", "thumbnail_file", "thumbnail_no_light_file",
-            "top_file", "pick_file", "pattern_bbox_file", "pattern_file"}
     for i, (pname, placed) in enumerate(plates):
-        ox, oy = (i % cols) * pitch_x, -(i // cols) * pitch_y
-        pl = etree.Element("plate")
-        etree.SubElement(pl, "metadata", key="plater_id", value=str(i + 1))
-        etree.SubElement(pl, "metadata", key="plater_name", value=pname)
-        if template is not None:
-            for md in template.findall("metadata"):
-                if md.get("key") not in skip:
-                    pl.append(copy.deepcopy(md))
+        ox, oy = proj.plate_origin(i + 1, n)
         for o, dx, dy in placed:
-            M = st._xf(items[o["id"]].get("transform"))
-            M[0, 3] += dx + ox
-            M[1, 3] += dy + oy
-            items[o["id"]].set("transform", st._xf_str(M))
-            inst = instances.get(o["id"])
-            if inst is None:
-                inst = etree.Element("model_instance")
-                for k, v in (("object_id", o["id"]), ("instance_id", "0")):
-                    etree.SubElement(inst, "metadata", key=k, value=v)
-            pl.append(inst)
-        if anchor is not None:
-            anchor.addprevious(pl)
-        else:
-            cfg.append(pl)
+            A = np.eye(4)
+            A[:2, 3] = [dx + ox, dy + oy]
+            proj.move_object(o["id"], A)
         print(f"Plate {i + 1}: {pname} - {len(placed)} object(s)")
-
-    proj.save(out, merged=False)
+    proj.set_plates([(pname, [o["id"] for o, _, _ in placed]) for pname, placed in plates])
+    proj.save(out)
     print(f"Wrote {out}")
 
 

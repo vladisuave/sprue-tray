@@ -28,7 +28,7 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements.txt pyinstaller
       - name: Smoke test
-        run: python sprue_tray.py tests/fixtures/class_project.3mf -o smoke.3mf --no-open --no-previews
+        run: python sprue_tray.py tests/fixtures/class_project.3mf -o smoke.3mf --no-open
       - run: pyinstaller --noconfirm AddSprues.spec
       - name: Zip (Windows)
         if: runner.os == 'Windows'
