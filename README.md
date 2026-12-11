@@ -92,19 +92,6 @@ own gaps, plus each object's support setting (or the project's).
 `tools/split_by_student.py "Period 1.3mf"` puts each student's objects on their
 own plate (`… by student.3mf`). It's useful with `--keep-layout`.
 
-## Building the apps
-
-- **Windows + Mac (Apple Silicon and Intel):** the GitHub Actions workflow
-  `.github/workflows/build-apps.yml` builds all three zips. Run it from the
-  Actions tab, or push a tag like `v1.1`.
-- **Mac, locally:**
-  ```sh
-  /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 -m venv .venv-build
-  .venv-build/bin/pip install -r requirements.txt pyinstaller
-  .venv-build/bin/pyinstaller --noconfirm AddSprues.spec   # -> dist/Add Sprues.app
-  ```
-  Use python.org's Python: Homebrew's has no Tk, which the window needs.
-
 ## Testing
 
 ```sh
